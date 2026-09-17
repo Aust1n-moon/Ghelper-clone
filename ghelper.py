@@ -1108,6 +1108,7 @@ class MainWindow(QWidget):
             self._kbd.set_active("Off")
             Backend.set_slash(False)
             self._slash_off_btn.setChecked(True)
+            _run("gnome-extensions disable claude-usage@dvdstelt.github.io")
             self._set_status("Unplugged → full battery mode active", "#f59e0b")
 
         elif was_battery and now_on_ac:
@@ -1124,6 +1125,7 @@ class MainWindow(QWidget):
             self._power_mode.set_active("AC")
             Backend.set_kbd_brightness("Low")
             self._kbd.set_active("Low")
+            _run("gnome-extensions enable claude-usage@dvdstelt.github.io")
             self._set_status("Plugged in → AC mode active", "#f59e0b")
     # ---------------------------------------------------------------- restore saved settings
 
