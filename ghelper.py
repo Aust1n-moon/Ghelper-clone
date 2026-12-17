@@ -670,6 +670,7 @@ class MainWindow(QWidget):
             Qt.WindowType.WindowCloseButtonHint
         )
         self._last_ac_status = None
+        self._wake_mtime = None
         self._native_rate = None
         self._intended_profile = None   # profile ghelper actively defends
         self._power_mode_state = None   # "battery" or "ac" — what ghelper last applied
@@ -1297,12 +1298,14 @@ class MainWindow(QWidget):
 
         # Check if we just woke from sleep — the systemd sleep hook writes
         # this file on resume so we know to re-apply the full profile.
-        _wake_signal = Path("/tmp/ghelper-wake-signal")
-        if _wake_signal.exists():
-            try:
-                _wake_signal.unlink()
-            except OSError:
-                pass
+        # The file is root-owned in sticky /tmp, so we can't delete it:
+        # compare mtimes instead.
+        try:
+            wake_mtime = Path("/tmp/ghelper-wake-signal").stat().st_mtime
+        except OSError:
+            wake_mtime = None
+        if wake_mtime is not None and wake_mtime != self._wake_mtime:
+            self._wake_mtime = wake_mtime
             # Reset AC tracking so _check_ac_auto_switch treats this as a
             # fresh start and re-applies the full profile (fan, refresh,
             # EPP, kbd, GPU, etc.) for the current AC/battery state.
