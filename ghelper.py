@@ -758,7 +758,7 @@ class MainWindow(QWidget):
         self._epp_label = QLabel("EPP: –")
         self._epp_label.setStyleSheet("color: #64748b; font-size: 11px;")
         gl.addWidget(self._epp_label)
-        self._auto_switch = QCheckBox("Auto-switch on AC / battery  (profile · GPU · fan · display · kbd · slash)")
+        self._auto_switch = QCheckBox("Battery mode on unplug  ·  keyboard backlight on plug-in")
         self._auto_switch.setChecked(_load_settings().get("auto_switch", False))
         self._auto_switch.setStyleSheet("color: #94a3b8; font-size: 11px;")
         self._auto_switch.toggled.connect(lambda v: _save_setting("auto_switch", v))
@@ -1044,6 +1044,7 @@ class MainWindow(QWidget):
         label = "Battery" if mode == "battery" else "AC"
         if ok:
             self._power_mode_state = mode
+            _save_setting("power_mode", mode)
         self._set_status(
             f"Power tweaks → {label}  (boost·freq·ASPM·PCI-PM·GPU-DPM·WiFi·USB·audio·NMI)"
             if ok else f"Power tweak error: {msg[:60]}",
@@ -1057,6 +1058,8 @@ class MainWindow(QWidget):
             self._set_status("Native rate unknown — wait for first refresh", "#f59e0b")
             return
         ok, msg = Backend.set_refresh_rate(hz)
+        if ok:
+            _save_setting("refresh_rate", "60 Hz" if hz == 60 else "Native")
         self._set_status(f"Refresh → {hz} Hz" if ok else f"Error: {msg[:70]}",
                          "#dc2626" if ok else "#ef4444")
 
@@ -1076,17 +1079,9 @@ class MainWindow(QWidget):
         if not self._auto_switch.isChecked():
             return
 
-        # On first refresh (launch), treat as a transition so the correct
-        # power mode is applied immediately for the current AC state.
-        # But skip GPU switching — _restore_settings() already applied the
-        # saved GPU mode, and overriding it here undoes manual choices that
-        # survived a reboot/logout.
-        first_launch = prev is None
-        if first_launch:
-            if current_on_ac:
-                prev = False   # pretend was_battery → now_on_ac
-            else:
-                prev = True    # pretend was_on_ac → now_battery
+        if prev is None:
+            self._reapply_choices()
+            return
 
         was_on_ac   = prev is True
         now_battery = current_on_ac is False
@@ -1100,6 +1095,7 @@ class MainWindow(QWidget):
             _save_setting("profile", "LowPower")
             self._profile.set_active("LowPower")
             Backend.set_fan_preset("Silent")
+            _save_setting("fan_preset", "Silent")
             self._fan.set_active("Silent")
             self._do_refresh(60)
             self._refresh_rate.set_active("60 Hz")
@@ -1113,21 +1109,21 @@ class MainWindow(QWidget):
             self._set_status("Unplugged → full battery mode active", "#f59e0b")
 
         elif was_battery and now_on_ac:
-            # AC: Balanced + AC power tweaks + Balanced fan + Native
-            Backend.set_profile("Balanced")
-            self._intended_profile = "Balanced"
-            _save_setting("profile", "Balanced")
-            self._profile.set_active("Balanced")
-            Backend.set_fan_preset("Balanced")
-            self._fan.set_active("Balanced")
-            self._do_refresh(None)  # Native
-            self._refresh_rate.set_active("Native")
-            self._do_power_mode("ac")
-            self._power_mode.set_active("AC")
-            Backend.set_kbd_brightness("Low")
-            self._kbd.set_active("Low")
+            # Everything else stays as it was until the user changes it
+            Backend.set_kbd_brightness("High")
+            self._kbd.set_active("High")
             _run("gnome-extensions enable claude-usage@dvdstelt.github.io")
-            self._set_status("Plugged in → AC mode active", "#f59e0b")
+            self._set_status("Plugged in → keyboard backlight on", "#f59e0b")
+
+    def _reapply_choices(self):
+        """Restore the user's choices after boot or sleep reset them."""
+        if self._intended_profile:
+            Backend.set_profile(self._intended_profile)
+        if self._power_mode_state:
+            self._do_power_mode(self._power_mode_state)
+        else:
+            self._sync_power_mode()
+
     # ---------------------------------------------------------------- restore saved settings
 
     def _restore_settings(self):
@@ -1137,13 +1133,12 @@ class MainWindow(QWidget):
         if profile and profile in self._profile.buttons:
             self._intended_profile = profile
             self._profile.set_active(profile)
-            # If auto-switch is enabled, skip applying the saved profile now —
-            # the first refresh will apply the correct one for the current
-            # AC/battery state.  This prevents a stale "Performance" saved
-            # from a previous AC session from briefly overriding LowPower
-            # on battery.
+            # With auto-switch on, the first refresh applies it
             if not self._auto_switch.isChecked():
                 Backend.set_profile(profile)
+
+        if self._auto_switch.isChecked():
+            self._power_mode_state = s.get("power_mode")
 
         fan = s.get("fan_preset")
         if fan and fan in self._fan.buttons:
@@ -1168,10 +1163,10 @@ class MainWindow(QWidget):
             else:
                 self._slash_off_btn.setChecked(True)
 
-        # Default to 60 Hz on launch
-        self._refresh_rate.set_active("60 Hz")
-        import threading
-        threading.Thread(target=Backend.set_refresh_rate, args=(60,), daemon=True).start()
+        if s.get("refresh_rate", "60 Hz") == "60 Hz":
+            self._refresh_rate.set_active("60 Hz")
+            import threading
+            threading.Thread(target=Backend.set_refresh_rate, args=(60,), daemon=True).start()
 
     # ---------------------------------------------------------------- status refresh
 
@@ -1297,7 +1292,7 @@ class MainWindow(QWidget):
         self._hdr_status.setText(f"{profile}  ·  {cap}%")
 
         # Check if we just woke from sleep — the systemd sleep hook writes
-        # this file on resume so we know to re-apply the full profile.
+        # this file on resume so we know to re-apply the user's choices.
         # The file is root-owned in sticky /tmp, so we can't delete it:
         # compare mtimes instead.
         try:
@@ -1306,10 +1301,9 @@ class MainWindow(QWidget):
             wake_mtime = None
         if wake_mtime is not None and wake_mtime != self._wake_mtime:
             self._wake_mtime = wake_mtime
-            # Reset AC tracking so _check_ac_auto_switch treats this as a
-            # fresh start and re-applies the full profile (fan, refresh,
-            # EPP, kbd, GPU, etc.) for the current AC/battery state.
-            self._last_ac_status = None
+            # The first refresh after launch already re-applies everything
+            if self._auto_switch.isChecked() and self._last_ac_status is not None:
+                self._reapply_choices()
 
         # AC/DC auto profile switch
         self._check_ac_auto_switch(bat.get("status", "Unknown"))

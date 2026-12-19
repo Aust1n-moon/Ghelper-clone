@@ -14,7 +14,7 @@ A lightweight system tray control panel for the **ASUS ROG Zephyrus G14 2024 (GA
 - **Slash LED** — Toggle the ROG slash LED on/off
 - **Battery Management** — View capacity, health, power draw, and estimated time remaining; set charge limit to 60%, 80%, or 100%
 - **Temperature Monitoring** — Real-time CPU and GPU temperature readout
-- **Auto-Switch** — Automatically apply profile, GPU mode, fan curve, and refresh rate when switching between AC and battery power
+- **Auto-Switch** — Apply the battery setup (LowPower, Silent fans, 60 Hz, power tweaks, keyboard and Slash off) on unplug. Plugging in only sets the keyboard backlight to High; everything else stays until you change it
 - **Persistent Settings** — All preferences are saved to `~/.config/ghelper.json`
 - **Single Instance** — Subsequent launches bring the existing window to focus via Unix socket IPC
 
